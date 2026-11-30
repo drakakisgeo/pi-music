@@ -45,6 +45,11 @@ on the card, so a rebuild never touches it.
    cd pi-music && sudo ./install.sh
    sudo reboot
    ```
+   The repo is private, so `git clone` asks for a username and password: use
+   your GitHub username and a personal access token (github.com → Settings →
+   Developer settings → Tokens), not your GitHub password. Or copy the folder
+   over from the Mac instead: `scp -r pi-music pi@192.168.1.72:`.
+
    The installer asks for the Samba password for `pi`. Use the one Sonos already
    has, and Sonos reconnects without any change in the app.
 4. Plug the drive into a **blue (USB 3.0)** port and run `music-status`.
