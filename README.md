@@ -8,7 +8,7 @@ Pi it mounts by itself and shows up as the Sonos music library. A handful of
 `music-*` commands tell you what's going on, including how far along a Sonos
 library scan is.
 
-📖 The story behind it: [My vinyl collection on every Sonos speaker, with a Raspberry Pi and one plug](https://george.drakakis.gr/vinyl-sonos-raspberry-pi)
+📖 The story behind it: [My vinyl collection on every Sonos speaker, with a Raspberry Pi and one plug](https://george.drakakis.gr/sonos-music-collection-for-geeks)
 
 ## Features
 
