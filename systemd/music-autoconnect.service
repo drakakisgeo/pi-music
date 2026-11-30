@@ -1,0 +1,8 @@
+[Unit]
+Description=Mount the music drive and tell Sonos to rescan
+After=local-fs.target network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/music-autoconnect
+TimeoutStartSec=120

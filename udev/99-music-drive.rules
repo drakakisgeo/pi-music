@@ -1,0 +1,2 @@
+# Intenso TX500 music drive: mount it and rescan Sonos whenever it appears.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_UUID}=="69ED-157A", RUN+="/bin/systemctl --no-block start music-autoconnect.service"

@@ -1,0 +1,32 @@
+#!/bin/bash
+# Stop the Samba share and unmount the music drive so it is safe to unplug.
+
+MOUNT=/mnt/music
+
+echo "Stopping services..."
+sudo systemctl stop smbd nmbd
+
+if ! findmnt -n "$MOUNT" >/dev/null 2>&1; then
+    echo "✅ $MOUNT is not mounted. Safe to unplug the SSD."
+    exit 0
+fi
+
+echo "Unmounting $MOUNT..."
+sync
+if ! sudo umount "$MOUNT" 2>/dev/null; then
+    echo "Busy. Showing what holds it:"
+    sudo lsof "$MOUNT" 2>/dev/null | head -20
+    echo "Retrying in 3s..."
+    sleep 3
+    sudo umount "$MOUNT" 2>/dev/null || sudo umount -l "$MOUNT"
+fi
+
+sleep 1
+if findmnt -n "$MOUNT" >/dev/null 2>&1; then
+    echo "❌ Still mounted. Do not unplug yet."
+    sudo lsof "$MOUNT" 2>/dev/null | head -20
+    exit 1
+fi
+
+sync
+echo "✅ Unmounted and flushed. Safe to unplug the SSD now."

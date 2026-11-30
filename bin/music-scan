@@ -1,0 +1,16 @@
+#!/bin/bash
+# Ask, then tell Sonos to rescan the music library. `music-scan -y` skips the question.
+
+TRACKS=$(/usr/local/sbin/sonos-rescan --tracks 2>/dev/null)
+[ -n "$TRACKS" ] && echo "Sonos library has $TRACKS tracks now."
+
+if [ "$1" != "-y" ]; then
+    read -r -p "Rescan the Sonos library now? It takes about 10 minutes. [y/N] " ans
+    case "$ans" in
+        [yYνΝ]*) ;;
+        *) echo "Skipped. Run music-scan whenever you add music."; exit 0 ;;
+    esac
+fi
+
+/usr/local/sbin/sonos-rescan || { echo "⚠️  Could not reach Sonos. Use Update Music Library Now in the app."; exit 1; }
+echo "✅ Rescan started. Check progress with: music-status"

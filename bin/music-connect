@@ -1,0 +1,56 @@
+#!/bin/bash
+# Mount the music drive and bring the Samba share up.
+# Verifies with a real read, not just a mount-table grep.
+
+MOUNT=/mnt/music
+UUID=69ED-157A
+
+fail() { echo "❌ $1"; exit 1; }
+
+# 1. Is the drive actually on the USB bus?
+if [ ! -e "/dev/disk/by-uuid/$UUID" ]; then
+    fail "Drive not found (UUID $UUID). Is the SSD plugged in and powered?"
+fi
+DEV=$(readlink -f "/dev/disk/by-uuid/$UUID")
+echo "Drive found at $DEV"
+
+# 2. Clear any stale mount. After a USB drop the old node is dead
+#    but still listed, which makes a plain grep report success.
+if findmnt -n "$MOUNT" >/dev/null 2>&1; then
+    OLD=$(findmnt -n -o SOURCE "$MOUNT")
+    if [ "$OLD" = "$DEV" ] && ls "$MOUNT" >/dev/null 2>&1; then
+        echo "Already mounted from $OLD and readable."
+    else
+        echo "Stale mount on $OLD. Clearing it..."
+        sudo systemctl stop smbd nmbd 2>/dev/null
+        sudo umount -l "$MOUNT" || fail "Could not clear the stale mount."
+        sleep 2
+    fi
+fi
+
+# 3. Mount if needed.
+if ! findmnt -n "$MOUNT" >/dev/null 2>&1; then
+    echo "Mounting $MOUNT..."
+    sudo mount "$MOUNT" || fail "Mount failed."
+fi
+
+# 4. Prove it works: the mount must name the live device AND read back.
+NOW=$(findmnt -n -o SOURCE "$MOUNT")
+[ "$NOW" = "$DEV" ] || fail "Mounted from $NOW but the drive is $DEV. Stale mount."
+ls "$MOUNT" >/dev/null 2>&1 || fail "Mounted, but cannot read $MOUNT (I/O error)."
+
+TRACK=$(find "$MOUNT" -maxdepth 4 -type f \( -iname '*.flac' -o -iname '*.mp3' \) -print -quit 2>/dev/null)
+if [ -n "$TRACK" ]; then
+    head -c 4 "$TRACK" >/dev/null 2>&1 || fail "Cannot read files on the drive (I/O error). Replug it."
+    echo "✅ Read test passed."
+fi
+echo "✅ Mounted from $DEV."
+
+# 5. Start the share.
+echo "Starting services..."
+sudo systemctl start smbd nmbd || fail "Samba did not start."
+sleep 1
+systemctl is-active --quiet smbd || fail "smbd is not running."
+echo "✅ Done. Share is live at //$(hostname -I | awk '{print $1}')/music"
+echo
+music-scan

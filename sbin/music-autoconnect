@@ -1,0 +1,53 @@
+#!/bin/bash
+# Run by music-autoconnect.service whenever the music drive appears on USB
+# (plugged in, or re-enumerated after a drop). Mounts it, makes sure Samba is
+# up, and tells Sonos to rescan. Does nothing if the drive is already mounted
+# and readable (e.g. at boot, where /etc/fstab has already mounted it).
+
+MOUNT=/mnt/music
+UUID=69ED-157A
+BYUUID=/dev/disk/by-uuid/$UUID
+
+for _ in $(seq 1 15); do [ -e "$BYUUID" ] && break; sleep 1; done
+[ -e "$BYUUID" ] || { echo "Drive vanished before it could be mounted."; exit 1; }
+sleep 3   # let the drive settle; it sometimes drops right after enumerating
+[ -e "$BYUUID" ] || { echo "Drive dropped off again while settling."; exit 1; }
+DEV=$(readlink -f "$BYUUID")
+
+if findmnt -n "$MOUNT" >/dev/null 2>&1; then
+    OLD=$(findmnt -n -o SOURCE "$MOUNT")
+    if [ "$OLD" = "$DEV" ] && timeout 10 ls "$MOUNT" >/dev/null 2>&1; then
+        echo "Already mounted from $DEV and readable. Nothing to do."
+        exit 0
+    fi
+    echo "Stale mount on $OLD (drive is now $DEV). Clearing it."
+    systemctl stop smbd nmbd
+    umount -l "$MOUNT"
+    sleep 2
+fi
+
+# Mount through systemd's fstab-generated unit, NOT plain `mount`: exFAT is a
+# FUSE filesystem, and a FUSE daemon started from this oneshot service would be
+# killed with the service's cgroup the moment the script exits.
+systemctl start mnt-music.mount || { echo "Mount failed."; systemctl start smbd nmbd; exit 1; }
+NOW=$(findmnt -n -o SOURCE "$MOUNT")
+[ "$NOW" = "$DEV" ] || { echo "Mounted $NOW, expected $DEV."; exit 1; }
+timeout 10 ls "$MOUNT" >/dev/null 2>&1 || { echo "Mounted but unreadable (I/O error)."; exit 1; }
+echo "Mounted $DEV on $MOUNT."
+
+systemctl start smbd nmbd
+systemctl is-active --quiet smbd || { echo "smbd did not start."; exit 1; }
+
+# Rescan only when Sonos has an empty library (e.g. it scanned while the drive
+# was missing). Otherwise leave it: a full rescan takes ~10 min, and the user
+# runs `music-scan` when they have actually added music.
+sleep 5   # give Samba a moment before Sonos connects
+TRACKS=$(/usr/local/sbin/sonos-rescan --tracks 2>/dev/null)
+if [ "$TRACKS" = "0" ]; then
+    echo "Sonos library is empty. Starting a rescan."
+    /usr/local/sbin/sonos-rescan
+elif [ -n "$TRACKS" ]; then
+    echo "Sonos library has $TRACKS tracks. Not rescanning (run music-scan if music was added)."
+else
+    echo "Could not read the Sonos library. Not rescanning (run music-scan if needed)."
+fi

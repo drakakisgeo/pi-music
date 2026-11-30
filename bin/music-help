@@ -1,0 +1,16 @@
+#!/bin/bash
+# List the music commands.
+cat <<TXT
+Music drive + Sonos commands:
+
+  music-status      Is the drive mounted, is Samba up, is Sonos scanning?
+                    During a scan: rough progress % and time left.
+  music-scan        Ask, then tell Sonos to rescan the library (~10 min).
+                    Run it after adding music. music-scan -y skips the question.
+  music-connect     Mount the drive and start the share (then asks to rescan).
+                    Usually not needed: plugging the drive in does this.
+  music-disconnect  Stop the share and unmount so the drive is safe to unplug.
+  music-help        This list.
+
+Sonos path: //192.168.1.72/music  (user: pi)
+TXT

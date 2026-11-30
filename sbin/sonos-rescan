@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Tell Sonos to rescan its music library (same as "Update Music Library Now").
+
+    sonos-rescan           start a rescan
+    sonos-rescan --tracks  print how many tracks the Sonos library holds now
+
+Finds a speaker with SSDP so changing DHCP addresses do not matter, then sends
+RefreshShareIndex to it. The index is shared by the whole household, so one
+speaker is enough.
+"""
+import socket
+import sys
+import time
+import urllib.request
+from urllib.parse import urlparse
+
+SSDP_ADDR = ("239.255.255.250", 1900)
+ST = "urn:schemas-upnp-org:device:ZonePlayer:1"
+
+
+def discover(timeout=4):
+    msg = (
+        "M-SEARCH * HTTP/1.1\r\n"
+        "HOST: 239.255.255.250:1900\r\n"
+        'MAN: "ssdp:discover"\r\n'
+        "MX: 2\r\n"
+        "ST: %s\r\n\r\n" % ST
+    ).encode()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+    sock.settimeout(1)
+    hosts = []
+    for _ in range(2):
+        sock.sendto(msg, SSDP_ADDR)
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            data, _ = sock.recvfrom(2048)
+        except socket.timeout:
+            continue
+        for line in data.decode(errors="ignore").splitlines():
+            if line.lower().startswith("location:"):
+                host = urlparse(line.split(":", 1)[1].strip()).hostname
+                if host and host != "0.0.0.0" and host not in hosts:
+                    hosts.append(host)
+    return hosts
+
+
+def refresh(host):
+    body = (
+        '<?xml version="1.0"?>'
+        '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+        's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+        '<u:RefreshShareIndex xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">'
+        "<AlbumArtistDisplayOption></AlbumArtistDisplayOption>"
+        "</u:RefreshShareIndex></s:Body></s:Envelope>"
+    ).encode()
+    req = urllib.request.Request(
+        "http://%s:1400/MediaServer/ContentDirectory/Control" % host,
+        data=body,
+        headers={
+            "Content-Type": 'text/xml; charset="utf-8"',
+            "SOAPACTION": '"urn:schemas-upnp-org:service:ContentDirectory:1#RefreshShareIndex"',
+        },
+    )
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return r.status == 200
+
+
+def track_count(host):
+    body = (
+        '<?xml version="1.0"?>'
+        '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+        's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+        '<u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">'
+        "<ObjectID>A:TRACKS</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
+        "<Filter>dc:title</Filter><StartingIndex>0</StartingIndex>"
+        "<RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>"
+        "</u:Browse></s:Body></s:Envelope>"
+    ).encode()
+    req = urllib.request.Request(
+        "http://%s:1400/MediaServer/ContentDirectory/Control" % host,
+        data=body,
+        headers={
+            "Content-Type": 'text/xml; charset="utf-8"',
+            "SOAPACTION": '"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"',
+        },
+    )
+    with urllib.request.urlopen(req, timeout=10) as r:
+        text = r.read().decode(errors="ignore")
+    start = text.find("<TotalMatches>")
+    if start < 0:
+        return None
+    return int(text[start + 14:text.find("</TotalMatches>")])
+
+
+def main():
+    hosts = discover()
+    if "--tracks" in sys.argv:
+        counts = []
+        for host in hosts:
+            try:
+                n = track_count(host)
+                if n is not None:
+                    counts.append(n)
+            except Exception:
+                pass
+        if not counts:
+            print("sonos-rescan: could not read the Sonos library", file=sys.stderr)
+            return 1
+        print(max(counts))
+        return 0
+    if not hosts:
+        print("sonos-rescan: no Sonos speaker found on the network", file=sys.stderr)
+        return 1
+    for host in hosts:
+        try:
+            if refresh(host):
+                print("sonos-rescan: library rescan started via %s" % host)
+                return 0
+        except Exception as e:  # try the next speaker
+            print("sonos-rescan: %s failed: %s" % (host, e), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

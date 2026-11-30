@@ -1,0 +1,113 @@
+#!/bin/bash
+# Show whether the music drive is up and whether Sonos is still scanning it.
+
+MOUNT=/mnt/music
+
+if findmnt -n "$MOUNT" >/dev/null 2>&1 && timeout 10 ls "$MOUNT" >/dev/null 2>&1; then
+    echo "✅ Drive mounted and readable."
+else
+    echo "❌ Drive is NOT mounted. Plug it in (or run music-connect)."
+fi
+systemctl is-active --quiet smbd && echo "✅ Samba share is running." || echo "❌ Samba is not running."
+
+# --- Rough scan progress ---------------------------------------------------
+# Sonos gives no progress figure. It walks the share roughly in REVERSE of
+# `find` order, so the position of the file it is reading now in a `find`
+# listing gives an approximate percentage. Speed comes from earlier samples
+# (kept in $SAMPLES) or, on a first run, from a second sample 15s later.
+FILELIST=/var/tmp/music-files.txt
+SAMPLES=/var/tmp/music-scan-samples
+
+current_line() {
+    local f
+    f=$(sudo smbstatus -L 2>/dev/null | grep -iE '\.(mp3|flac|m4a|wav|aiff?|ogg|wma) ' | tail -1 \
+        | sed -E 's/^.*\/mnt\/music +//; s/ +(Mon|Tue|Wed|Thu|Fri|Sat|Sun) .*$//')
+    [ -n "$f" ] && grep -nF -- "$MOUNT/$f" "$FILELIST" | head -1 | cut -d: -f1
+}
+
+progress_estimate() {
+    if [ ! -s "$FILELIST" ] || [ "$FILELIST" -ot "$MOUNT" ] || [ -n "$(find "$FILELIST" -mmin +720)" ]; then
+        find "$MOUNT" -type f \( -iname '*.mp3' -o -iname '*.flac' -o -iname '*.m4a' -o -iname '*.wav' \
+            -o -iname '*.aif*' -o -iname '*.ogg' -o -iname '*.wma' \) > "$FILELIST" 2>/dev/null
+    fi
+    local total line now pct
+    total=$(wc -l < "$FILELIST")
+    [ "$total" -gt 0 ] || return
+    line=$(current_line)
+    [ -n "$line" ] || { echo "   Progress: unknown right now (try again in a few seconds)."; return; }
+    now=$(date +%s)
+    pct=$(( (total - line) * 100 / total ))
+    echo "   Progress: about ${pct}% ($((total - line)) of $total files, rough estimate)"
+
+    # Forget samples older than 30 min (they belong to an earlier scan).
+    [ -f "$SAMPLES" ] && awk -v n="$now" '$1 > n-1800' "$SAMPLES" > "$SAMPLES.tmp" && mv "$SAMPLES.tmp" "$SAMPLES"
+    echo "$now $line" >> "$SAMPLES"
+    local first t0 l0
+    first=$(head -1 "$SAMPLES")
+    t0=${first% *}; l0=${first#* }
+    if [ $((now - t0)) -lt 15 ]; then
+        sleep 15
+        line=$(current_line); now=$(date +%s)
+        [ -n "$line" ] && echo "$now $line" >> "$SAMPLES"
+    fi
+    [ -n "$line" ] || return
+    local dt=$((now - t0)) done=$((l0 - line))
+    if [ "$dt" -gt 0 ] && [ "$done" -gt 0 ]; then
+        local rate_min=$(( done * 60 / dt )) eta=$(( line * dt / done / 60 ))
+        [ "$eta" -lt 1 ] && eta="less than 1"
+        echo "   Speed: about $rate_min files/min. Time left: about $eta min"
+    else
+        echo "   Time left: not enough data yet. Run music-status again in a minute."
+    fi
+}
+
+SPEAKERS=$(python3 - <<'PY'
+import socket, time
+from urllib.parse import urlparse
+m = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n"
+     "MX: 1\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n").encode()
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(1)
+s.sendto(m, ("239.255.255.250", 1900))
+seen = []
+end = time.time() + 3
+while time.time() < end:
+    try: d, _ = s.recvfrom(2048)
+    except socket.timeout: continue
+    for l in d.decode(errors="ignore").splitlines():
+        if l.lower().startswith("location:"):
+            h = urlparse(l.split(":", 1)[1].strip()).hostname
+            if h and h != "0.0.0.0" and h not in seen: seen.append(h)
+print(" ".join(seen))
+PY
+)
+if [ -z "$SPEAKERS" ]; then
+    echo "⚠️  No Sonos speaker found on the network."
+    exit 0
+fi
+
+# Only one speaker in the household does the indexing, and the others always
+# answer 0, so ask all of them: scanning if any says 1.
+ANSWERED=0; INDEXING=0
+for SPEAKER in $SPEAKERS; do
+    STATE=$(curl -s -m 5 -X POST "http://$SPEAKER:1400/MediaServer/ContentDirectory/Control" \
+      -H 'Content-Type: text/xml; charset="utf-8"' \
+      -H 'SOAPACTION: "urn:schemas-upnp-org:service:ContentDirectory:1#GetShareIndexInProgress"' \
+      -d '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:GetShareIndexInProgress xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"/></s:Body></s:Envelope>' \
+      | grep -o '<IsIndexing>.</IsIndexing>' | tr -dc '0-9')
+    [ -n "$STATE" ] && ANSWERED=1
+    [ "$STATE" = "1" ] && INDEXING=1
+done
+
+if [ "$INDEXING" = 1 ]; then
+    echo "⏳ Sonos is still scanning the library. Music appears in the app when it finishes."
+    NOW=$(sudo smbstatus -L 2>/dev/null | grep -oE '[^/]+/[^/]+\.(mp3|flac|m4a|wav|aiff?|ogg)' | tail -1)
+    [ -n "$NOW" ] && echo "   Currently reading: $NOW"
+    progress_estimate
+elif [ "$ANSWERED" = 1 ]; then
+    TRACKS=$(/usr/local/sbin/sonos-rescan --tracks 2>/dev/null)
+    echo "✅ Sonos is not scanning.${TRACKS:+ Library has $TRACKS tracks.}"
+    echo "   Added music? Run: music-scan"
+else
+    echo "⚠️  Could not ask Sonos for its scan status."
+fi
+exit 0
