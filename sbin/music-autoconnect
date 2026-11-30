@@ -4,8 +4,9 @@
 # up, and tells Sonos to rescan. Does nothing if the drive is already mounted
 # and readable (e.g. at boot, where /etc/fstab has already mounted it).
 
-MOUNT=/mnt/music
-UUID=69ED-157A
+[ -r /etc/pi-music.conf ] && . /etc/pi-music.conf
+MOUNT=${MUSIC_MOUNT:-/mnt/music}
+UUID=${MUSIC_UUID:?MUSIC_UUID is not set in /etc/pi-music.conf}
 BYUUID=/dev/disk/by-uuid/$UUID
 
 for _ in $(seq 1 15); do [ -e "$BYUUID" ] && break; sleep 1; done
@@ -29,7 +30,8 @@ fi
 # Mount through systemd's fstab-generated unit, NOT plain `mount`: exFAT is a
 # FUSE filesystem, and a FUSE daemon started from this oneshot service would be
 # killed with the service's cgroup the moment the script exits.
-systemctl start mnt-music.mount || { echo "Mount failed."; systemctl start smbd nmbd; exit 1; }
+# (The unit is generated from /etc/fstab, e.g. /mnt/music -> mnt-music.mount.)
+systemctl start "$(systemd-escape --path --suffix=mount "$MOUNT")" || { echo "Mount failed."; systemctl start smbd nmbd; exit 1; }
 NOW=$(findmnt -n -o SOURCE "$MOUNT")
 [ "$NOW" = "$DEV" ] || { echo "Mounted $NOW, expected $DEV."; exit 1; }
 timeout 10 ls "$MOUNT" >/dev/null 2>&1 || { echo "Mounted but unreadable (I/O error)."; exit 1; }

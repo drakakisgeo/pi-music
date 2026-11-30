@@ -12,5 +12,5 @@ Music drive + Sonos commands:
   music-disconnect  Stop the share and unmount so the drive is safe to unplug.
   music-help        This list.
 
-Sonos path: //192.168.1.72/music  (user: pi)
 TXT
+echo "Sonos path: //$(hostname -I | awk '{print $1}')/music  (user: pi)"

@@ -1,0 +1,17 @@
+# pi-music settings. install.sh writes this to /etc/pi-music.conf,
+# and every music-* command reads it.
+
+# Filesystem UUID of the music partition. Find it with: sudo blkid
+MUSIC_UUID=XXXX-XXXX
+
+# Where the drive is mounted. The Samba share [music] points here.
+MUSIC_MOUNT=/mnt/music
+
+# Filesystem type for /etc/fstab (exfat works on Windows, macOS and Linux).
+MUSIC_FSTYPE=exfat
+
+# Optional: USB vendor:product of a drive enclosure that keeps dropping off the
+# bus under the uas driver (common with JMicron bridges on a Pi 4, e.g.
+# 152d:0583). Adds usb-storage.quirks=<id>:u to the boot command line.
+# Find the ID with: lsusb. Leave empty if your drive is stable.
+MUSIC_USB_QUIRK=

@@ -1,6 +1,6 @@
 [music]
    comment = Music Library
-   path = /mnt/music
+   path = @MOUNT@
    browseable = yes
    writable = yes
    guest ok = no
